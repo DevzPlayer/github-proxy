@@ -1,0 +1,95 @@
+name: proxy
+
+on:
+  schedule:
+    - cron: "0 * * * *"        # troca o IP de hora em hora
+  workflow_dispatch:
+    inputs:
+      keep_minutes:
+        description: "Minutos de vida do proxy nesta execucao"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  GOST_VERSION: "3.3.3"
+  HTTP_PORT: "8080"
+  SOCKS_PORT: "1080"
+  KEEP_MINUTES: "62"           # 0 = so publica o IP (economico), proxy morre no fim do job
+
+jobs:
+  proxy:
+    name: proxy rotativo
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Instala o gost
+        run: |
+          set -euo pipefail
+          curl -sSL "https://github.com/go-gost/gost/releases/download/v${GOST_VERSION}/gost_${GOST_VERSION}_linux_amd64.tar.gz" | tar xz
+          ./gost -V
+
+      - name: Sobe o proxy (HTTP + SOCKS5)
+        run: |
+          set -euo pipefail
+          AUTH="${{ secrets.PROXY_AUTH }}"          # secret opcional: usuario:senha
+          if [ -n "$AUTH" ]; then
+            nohup ./gost -L "http://${AUTH}@:${HTTP_PORT}" -L "socks5://${AUTH}@:${SOCKS_PORT}" > gost.log 2>&1 &
+          else
+            nohup ./gost -L "http://:${HTTP_PORT}" -L "socks5://:${SOCKS_PORT}" > gost.log 2>&1 &
+          fi
+          sleep 3
+          if [ -n "$AUTH" ]; then
+            USER="${AUTH%%:*}"; PASS="${AUTH#*:}"
+            curl -fsS --max-time 20 -x "http://${USER}:${PASS}@127.0.0.1:${HTTP_PORT}" https://api.ipify.org > /dev/null
+          else
+            curl -fsS --max-time 20 -x "http://127.0.0.1:${HTTP_PORT}" https://api.ipify.org > /dev/null
+          fi
+          echo "proxy de inside OK"
+
+      - name: Publica o IP na branch latest
+        run: |
+          set -euo pipefail
+          IP=$(curl -fsS --max-time 20 https://api.ipify.org)
+          INFO=$(curl -fsS --max-time 20 https://ipinfo.io | tr -d '\n\r' || true)
+          CITY=$(printf '%s' "$INFO" | sed -n 's/.*"city"[[:space:]]*"\([^"]*\)".*/\1/p')
+          CTRY=$(printf '%s' "$INFO" | sed -n 's/.*"country"[[:space:]]*"\([^"]*\)".*/\1/p')
+
+          mkdir -p /tmp/pub && cd /tmp/pub
+          {
+            echo "GH_PROXY_IP=$IP"
+            echo "GH_PROXY_CITY=${CITY:-?}"
+            echo "GH_PROXY_COUNTRY=${CTRY:-?}"
+            echo "GH_PROXY_HTTP=http://$IP:$HTTP_PORT"
+            echo "GH_PROXY_SOCKS=socks5h://$IP:$SOCKS_PORT"
+            echo "GH_PROXY_UPDATED_AT=$(date -u +%FT%TZ)"
+            echo "GH_PROXY_RUN=$GITHUB_RUN_ID"
+          } > proxy.env
+          cp proxy.env ip.txt
+
+          URL="https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git init -q .
+          git remote add origin "$URL"
+          git -c user.name=proxy-bot -c user.email=bot@users.noreply.github.com add -A
+          git -c user.name=proxy-bot -c user.email=bot@users.noreply.github.com commit -qm "proxy: $IP (${CITY:-?})"
+          git push -qf "$URL" HEAD:refs/heads/latest
+
+          {
+            echo "### Proxy GitHub Actions"
+            echo ""
+            echo "- **IP:** \`$IP\` (${CITY:-?} / ${CTRY:-?})"
+            echo "- **HTTP:** \`http://$IP:$HTTP_PORT\`"
+            echo "- **SOCKS5:** \`socks5h://$IP:$SOCKS_PORT\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "IP publicado: $IP ($CITY/$CTRY)"
+
+      - name: Mantem de pe
+        run: |
+          set -euo pipefail
+          KEEP="${{ github.event.inputs.keep_minutes }}"
+          [ -n "$KEEP" ] || KEEP="$KEEP_MINUTES"
+          echo "proxy vivo por $KEEP minuto(s)"
+          if [ "$KEEP" -gt 0 ]; then sleep $((KEEP * 60)); fi
+          tail -n 30 gost.log || true
