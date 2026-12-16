@@ -2,7 +2,7 @@ name: proxy
 
 on:
   schedule:
-    - cron: "0 * * * *"        # troca o IP de hora em hora
+    - cron: "7 * * * *"         # minuto 7, fora do pico de carga do inicio da hora
   workflow_dispatch:
     inputs:
       keep_minutes:
