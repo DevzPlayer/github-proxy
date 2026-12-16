@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Mostra o proxy declarado e testa de verdade.
+set -uo pipefail
+[ -f /etc/github-proxy.env ] && . /etc/github-proxy.env
+
+if [ -z "${GH_PROXY_HTTP:-}" ]; then
+  echo "sem proxy configurado: rode /usr/local/bin/github-proxy-watch"
+  echo "(e cuidado: curl -x '' e proxy vazio = conexao direta, sem GitHub nenhum)"
+  exit 1
+fi
+
+echo "declarado : $GH_PROXY_HTTP   ip=$GH_PROXY_IP  ${GH_PROXY_CITY:-?}/${GH_PROXY_COUNTRY:-?}"
+echo "publicado : ${GH_PROXY_UPDATED_AT:-?}"
+VIA=$(curl -fsS --max-time 20 -x "$GH_PROXY_HTTP" https://api.ipify.org 2>/dev/null)
+echo "via proxy : ${VIA:-<sem resposta>}"
+echo "direto    : $(curl -fsS --max-time 20 https://api.ipify.org 2>/dev/null || echo '<sem resposta>')"
+if [ -n "$VIA" ] && [ "$VIA" = "$GH_PROXY_IP" ]; then
+  echo "OK: o proxy esta de pe e o IP bate"
+else
+  echo "NAO PASSOU: olhe /var/lib/github-proxy.log"
+fi
