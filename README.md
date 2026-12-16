@@ -24,9 +24,26 @@ subir, a VPS continua no antigo em vez de quebrar.
 
 ```bash
 git clone https://github.com/DevzPlayer/github-proxy && cd github-proxy
-sudo ./vps/install.sh                 # timer a cada 60 s + /etc/profile.d/github-proxy.sh
-source /etc/github-proxy.env
-curl -x "$GH_PROXY_HTTP" https://api.ipify.org     # deve devolver GH_PROXY_IP
+cd github-proxy
+./vps/install.sh               # root, sudo ou container sem nenhum dos dois
+github-proxy-test              # mostra o proxy declarado e testa de verdade
+```
+
+O `install.sh` olha em volta: se tem systemd, instala o timer de 60 s; se nao tem
+(container/Pterodactyl/Termux, caso comum), sobe um laco em background com
+`github-proxy-loop.sh` e registra um `@reboot` no cron quando existe `crontab`.
+Nao precisa de `sudo` se voce ja e root.
+
+Cuidado com o teste casado: `curl -x "$GH_PROXY_HTTP" ...` com a variavel vazia
+nao da erro — o curl interpreta proxy vazio como **sem proxy** e te devolve o IP
+da propria VPS, como se tivesse funcionado. Por isso existe o `github-proxy-test`.
+
+```bash
+source /etc/github-proxy.env && github-proxy-test
+# declarado : http://20.106.231.77:8080   ip=20.106.231.77  Amsterdam/NL
+# via proxy : 20.106.231.77
+# direto    : 143.20.50.201
+# OK: o proxy esta de pe e o IP bate
 ```
 
 Depois de instalar, `http_proxy`/`https_proxy`/`all_proxy` ja valem para `curl`, `wget`,
@@ -46,7 +63,9 @@ Depois de instalar, `http_proxy`/`https_proxy`/`all_proxy` ja valem para `curl`,
 | `vps/watch-proxy.sh` | baixa o `proxy.env`, testa e troca |
 | `vps/github-proxy.timer` / `.service` | roda o watch a cada 60 s |
 | `vps/github-proxy.profile` | `/etc/profile.d` com as variaveis de proxy |
-| `vps/install.sh` | instala tudo |
+| `vps/install.sh` | instala tudo (systemd ou laco em background) |
+| `vps/github-proxy-loop.sh` | o timer, quando nao ha systemd |
+| `vps/github-proxy-test` | mostra e testa o proxy atual |
 | `ip.txt` / `proxy.env` (branch `latest`) | IP atual, gerado pelo workflow |
 
 ## O que o workflow public
@@ -85,6 +104,10 @@ gh secret set PROXY_AUTH --body "devz:uma-senha-forte"
   dispare tambem por `workflow_dispatch` (cron-job.org batendo na API funciona bem).
 - **Regiao do runner varia** (Azure US/EU/Asia): o IP muda de hora em hora e o pais junto.
   `GH_PROXY_CITY`/`GH_PROXY_COUNTRY` dizem onde voce caiu.
+- **Entrada no runner**: de fora, o TCP em `:8080`/`:1080` abre, mas o pedido
+  nao voltou resposta no teste que eu fiz daqui. Pode ser a minha rede, pode ser
+  o caminho de volta do runner. O `github-proxy-test` na sua VPS decide: se la
+  tambem vier `<sem resposta>`, ative o tunel reverso abaixo.
 - **Rode na mao**: aba Actions > proxy rotativo > Run workflow, com `keep_minutes` na mao.
 
 ## Plano B se a entrada no runner estiver bloqueada
