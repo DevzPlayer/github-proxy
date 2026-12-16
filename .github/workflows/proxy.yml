@@ -53,10 +53,24 @@ jobs:
         run: |
           set -euo pipefail
           IP=$(curl -fsS --max-time 20 https://api.ipify.org)
-          INFO=$(curl -fsS --max-time 20 https://ipinfo.io | tr -d '\n\r' || true)
-          CITY=$(printf '%s' "$INFO" | sed -n 's/.*"city"[[:space:]]*"\([^"]*\)".*/\1/p')
-          CTRY=$(printf '%s' "$INFO" | sed -n 's/.*"country"[[:space:]]*"\([^"]*\)".*/\1/p')
-
+          CITY=""; CTRY=""
+          for ENDPOINT in 'https://ipinfo.io .city .country' 'https://ipwho.is .city .country_code'; do
+            set -- $ENDPOINT
+            URL="$1"; CAMPO_CITY="$2"; CAMPO_CTRY="$3"
+            INFO=$(curl -fsS --max-time 20 "$URL" || true)
+            [ -n "$INFO" ] || { echo "  $URL sem resposta"; continue; }
+            if command -v jq >/dev/null 2>&1; then
+              CITY=$(printf '%s' "$INFO" | jq -r "${CAMPO_CITY} // empty" 2>/dev/null || true)
+              CTRY=$(printf '%s' "$INFO" | jq -r "${CAMPO_CTRY} // empty" 2>/dev/null || true)
+            else
+              FLAT=$(printf '%s' "$INFO" | tr -d '\n\r')
+              CITY=$(printf '%s' "$FLAT" | sed -n 's/.*"city"[[:space:]]*"\([^"\]*\)".*/\1/p')
+              CTRY=$(printf '%s' "$FLAT" | sed -n 's/.*"country"[[:space:]]*"\([^"\]*\)".*/\1/p')
+            fi
+            [ -n "$CITY$CTRY" ] && break
+            echo "  $URL respondeu ${#INFO} bytes sem cidade"
+          done
+          echo "local: ${CITY:-?}/${CTRY:-?}"
           mkdir -p /tmp/pub && cd /tmp/pub
           {
             echo "GH_PROXY_IP=$IP"
