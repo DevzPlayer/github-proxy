@@ -1,0 +1,10 @@
+[Unit]
+Description=Checa o IP do proxy do GitHub Actions a cada minuto
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target
